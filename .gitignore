@@ -2,3 +2,6 @@
 build/
 install/
 log/
+
+# MCP tool metadata
+.serena/

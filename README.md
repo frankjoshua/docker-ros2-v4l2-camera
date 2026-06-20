@@ -1,28 +1,52 @@
-# ROS 2 Template [![CI](https://github.com/frankjoshua/docker-ros2-template/workflows/CI/badge.svg)](https://github.com/frankjoshua/docker-ros2-template/actions) [![](https://img.shields.io/docker/pulls/frankjoshua/ros2-template)](https://hub.docker.com/r/frankjoshua/ros2-template)
+[![CI](https://github.com/frankjoshua/docker-ros2-v4l2-camera/workflows/CI/badge.svg)](https://github.com/frankjoshua/docker-ros2-v4l2-camera/actions) [![](https://img.shields.io/docker/pulls/frankjoshua/ros2-v4l2-camera)](https://hub.docker.com/r/frankjoshua/ros2-v4l2-camera)
 
-A GitHub template for quick ROS 2 **development** and **deployment**. It gives you a VS Code dev
-container to work in and a multi-architecture image to ship — both built from a single multi-stage
-`Dockerfile`, so what you develop against is exactly what you deploy.
+# ROS 2 V4L2 Camera
 
-## How it works
+A ROS 2 [`v4l2_camera`](https://index.ros.org/p/v4l2_camera/) node packaged for both **development**
+and **deployment**. It publishes frames from any V4L2 device (USB / CSI webcam) with compressed image
+transport, and ships as a VS Code dev container and a multi-architecture image — both built from a
+single multi-stage `Dockerfile`, so what you develop against is exactly what you deploy.
+
+## What's inside
 
 One `Dockerfile`, three stages, all `FROM frankjoshua/ros2:lyrical`:
 
-- **`base`** — shared dependencies. Add every extra apt/pip package here so dev and deploy can't
-  drift apart.
-- **`dev`** — `base` + the image's non-root `ubuntu` user (with passwordless sudo) + an interactive shell. This is what VS Code opens. Your
-  workspace is bind-mounted (not copied) and you build it inside the container.
-- **`prod`** — `base` + your `src/` copied in and `colcon build`-ed, with an entrypoint that runs the
-  example node. This is what `build.sh` / CI publish.
+- **`base`** — shared dependencies, including the `v4l2-camera` driver and `image-transport-plugins`
+  (compressed / theora transport). Add every extra apt/pip package here so dev and deploy can't drift
+  apart.
+- **`dev`** — `base` + the image's non-root `ubuntu` user (with passwordless sudo) + an interactive
+  shell. This is what VS Code opens.
+- **`prod`** — `base` with an entrypoint that runs the camera node
+  (`ros2 run v4l2_camera v4l2_camera_node`). This is what `build.sh` / CI publish.
 
 ```
 .
-├── .devcontainer/devcontainer.json   # opens the dev stage
+├── .devcontainer/devcontainer.json   # opens the dev stage (privileged, so /dev/video* is available)
 ├── Dockerfile                        # base / dev / prod
 ├── build.sh                          # multi-arch build + push (prod stage)
 ├── ros_entrypoint.sh                 # sources ROS + workspace for the prod image
-└── src/                              # your colcon packages (repo root is the workspace)
-    └── example_pkg/
+└── src/                              # your colcon packages, if any — the camera node comes from apt
+```
+
+## Run the camera
+
+The node needs access to the camera device, so pass it through with `--device`:
+
+```
+docker run -it --net=host --ipc=host --pid=host --device /dev/video0 frankjoshua/ros2-v4l2-camera
+```
+
+It publishes:
+
+- `/image_raw` — raw frames
+- `/image_raw/compressed` — JPEG, from `image_transport_plugins`
+- `/camera_info`
+
+Override defaults with `--ros-args` — e.g. a different device and resolution:
+
+```
+docker run -it --net=host --ipc=host --pid=host --device /dev/video2 frankjoshua/ros2-v4l2-camera \
+  ros2 run v4l2_camera v4l2_camera_node --ros-args -p video_device:=/dev/video2 -p image_size:=[1280,720]
 ```
 
 ## Develop
@@ -30,12 +54,13 @@ One `Dockerfile`, three stages, all `FROM frankjoshua/ros2:lyrical`:
 1. Install Docker, VS Code, and the **Dev Containers** extension.
 2. Open this folder in VS Code.
 3. `Ctrl+Shift+P` → **Dev Containers: Reopen in Container**. The first build pulls the base image.
-4. Open a terminal — ROS is already sourced, so `ros2` works immediately. Build and run the example:
+4. Open a terminal — ROS is already sourced, so `ros2` works immediately. The container is
+   `privileged`, so the host's cameras are visible. Run the node:
    ```
-   colcon build --symlink-install
-   source install/setup.bash   # or just open a new terminal — the workspace overlay auto-sources
-   ros2 run example_pkg example_node
+   ros2 run v4l2_camera v4l2_camera_node
    ```
+   If you add your own packages under `src/`, build them first with `colcon build --symlink-install`
+   (then open a new terminal — the workspace overlay auto-sources).
 
 The repo root is the colcon workspace (`/home/ws` in the container), so `build/`, `install/`, and
 `log/` appear here and are git-ignored. The container runs as the non-root **`ubuntu`** user, which
@@ -43,8 +68,9 @@ is already in the `dialout`/`video`/`plugdev` groups — handy for serial device
 
 ## Multiple nodes & local-network discovery
 
-Nodes can talk to each other — on this machine or across your LAN — out of the box. The dev
-container (`.devcontainer/devcontainer.json`) sets:
+Nodes can talk to each other — on this machine or across your LAN — out of the box. Run the camera on
+one machine and consume the stream from another. The dev container
+(`.devcontainer/devcontainer.json`) sets:
 
 - **`--net=host --ipc=host --pid=host`** (`runArgs`): host networking for LAN discovery; shared
   memory for same-host transport (**`--ipc=host` is required** — without a shared `/dev/shm`, Fast
@@ -54,23 +80,13 @@ container (`.devcontainer/devcontainer.json`) sets:
 - **`ROS_DOMAIN_ID=0`** (`containerEnv`): only nodes sharing this ID discover each other. Give each
   project/person a unique ID to stay isolated on a shared LAN.
 
-### Quick pub/sub test
+### Quick check
 
-In two terminals — same container, two containers, or two machines on the LAN:
-
-```
-# A — publisher
-ros2 topic pub /chatter std_msgs/msg/String "{data: hello}"
-
-# B — subscriber
-ros2 topic echo /chatter
-```
-
-`ros2 topic list` and `ros2 node list` should show the other side. Launch another instance as its
-own container with the same flags:
+With the camera running, confirm the stream from any node on the same LAN:
 
 ```
-docker run -it --net=host --ipc=host --pid=host frankjoshua/ros2-template
+ros2 topic hz /image_raw          # frame rate
+ros2 run rqt_image_view rqt_image_view   # view it (subscribe to /image_raw or /image_raw/compressed)
 ```
 
 > **Multicast:** `SUBNET` discovery uses multicast — reliable on wired LANs, but some Wi-Fi/cloud
@@ -83,32 +99,23 @@ docker run -it --net=host --ipc=host --pid=host frankjoshua/ros2-template
 
 Local single-arch build:
 ```
-./build.sh -t frankjoshua/ros2-template -l
+./build.sh -t frankjoshua/ros2-v4l2-camera -l
 ```
 
 Multi-arch build and push to Docker Hub:
 ```
-./build.sh -t frankjoshua/ros2-template -p
+./build.sh -t frankjoshua/ros2-v4l2-camera -p
 ```
 
 GitHub Actions publishes on every push to `main` (see `.github/workflows/ci.yml`). It expects the
 `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets.
 
 Run the published image (host networking is needed because ROS 2 DDS uses ephemeral ports;
-`--ipc=host` enables shared-memory transport between containers; `--pid=host` keeps DDS GUIDs unique):
+`--ipc=host` enables shared-memory transport between containers; `--pid=host` keeps DDS GUIDs unique;
+`--device` exposes the camera):
 ```
-docker run -it --network=host --ipc=host --pid=host frankjoshua/ros2-template
+docker run -it --network=host --ipc=host --pid=host --device /dev/video0 frankjoshua/ros2-v4l2-camera
 ```
-
-## Use as a template
-
-This repo is a GitHub template. After creating your own repo from it:
-
-- Add your packages under `src/`.
-- Put shared dependencies in the `base` stage of the `Dockerfile`.
-- Update the image name in `.github/workflows/ci.yml` (`DOCKER_CONTAINER`) and the `build.sh`
-  commands above.
-- Set the `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` repository secrets if you want CI to publish.
 
 ## License
 

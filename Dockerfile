@@ -3,7 +3,9 @@ FROM frankjoshua/ros2:lyrical AS base
 # so they cannot drift apart. Any dependency NOT declared in a src/*/package.xml must be added
 # here — never installed ad hoc inside a running dev container (that change would not reach prod).
 RUN apt-get update && apt-get install -y \
-        python3-pip wget\
+        python3-pip wget \
+        ros-$ROS_DISTRO-v4l2-camera \
+        ros-$ROS_DISTRO-image-transport-plugins \
     && rm -rf /var/lib/apt/lists/*
 
 # ---- dev: what VS Code opens. Reuse the image's default non-root user (uid 1000, "ubuntu"),
@@ -34,4 +36,4 @@ RUN . /opt/ros/$ROS_DISTRO/setup.sh \
 COPY ros_entrypoint.sh /ros_entrypoint.sh
 RUN chmod +x /ros_entrypoint.sh
 ENTRYPOINT ["/ros_entrypoint.sh"]
-CMD ["ros2", "run", "example_pkg", "example_node"]
+CMD ["ros2", "run", "v4l2_camera", "v4l2_camera_node"]
